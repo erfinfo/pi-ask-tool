@@ -3,6 +3,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import { OTHER_OPTION, type AskQuestion } from "./ask-logic";
 import { askSingleQuestionWithInlineNote } from "./ask-inline-ui";
 import { askQuestionsWithTabs } from "./ask-tabs-ui";
+import { publishQuestion, raceTuiWithWeb } from "./ask-web-bridge";
 
 const OptionItemSchema = Type.Object({
 	label: Type.String({ description: "Display label" }),
@@ -208,11 +209,23 @@ export default function askExtension(pi: ExtensionAPI) {
 				};
 			}
 
+			// Publier la question sur le bus partagé : un client web (pi-studio)
+			// peut répondre à la place du TUI (premier arrivé gagne).
+			const { webAnswer } = publishQuestion(pi, params.questions);
+
 			if (params.questions.length === 1) {
 				const [q] = params.questions;
 				const selection = q.multi
-					? (await askQuestionsWithTabs(ctx.ui, [q as AskQuestion])).selections[0] ?? { selectedOptions: [] }
-					: await askSingleQuestionWithInlineNote(ctx.ui, q as AskQuestion);
+					? await raceTuiWithWeb(
+							askQuestionsWithTabs(ctx.ui, [q as AskQuestion]),
+							webAnswer,
+							(a) => ({ cancelled: false, selections: a.selections }),
+						).then((r) => r.selections[0] ?? { selectedOptions: [] })
+					: await raceTuiWithWeb(
+							askSingleQuestionWithInlineNote(ctx.ui, q as AskQuestion),
+							webAnswer,
+							(a) => a.selections[0] ?? { selectedOptions: [] },
+						);
 				const optionLabels = q.options.map((option) => option.label);
 
 				const result: QuestionResult = {
@@ -243,7 +256,11 @@ export default function askExtension(pi: ExtensionAPI) {
 			}
 
 			const results: QuestionResult[] = [];
-			const tabResult = await askQuestionsWithTabs(ctx.ui, params.questions as AskQuestion[]);
+			const tabResult = await raceTuiWithWeb(
+				askQuestionsWithTabs(ctx.ui, params.questions as AskQuestion[]),
+				webAnswer,
+				(a) => ({ cancelled: false, selections: a.selections }),
+			);
 			for (let i = 0; i < params.questions.length; i++) {
 				const q = params.questions[i];
 				const selection = tabResult.selections[i] ?? { selectedOptions: [] };
