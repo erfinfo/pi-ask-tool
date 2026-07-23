@@ -28,8 +28,15 @@ const CHANNEL_ANSWER = "pi-studio:ask-answer";
 
 export function publishQuestion(pi: ExtensionAPI, questions: unknown): { askId: string; webAnswer: Promise<AskAnswerPayload> } {
 	const askId = randomUUID();
+	// Compatibilité avec les anciens hôtes pi et les mocks de tests upstream :
+	// si le bus n'existe pas, la promesse web ne gagne jamais et le TUI garde
+	// exactement son comportement original.
+	const events = (pi as ExtensionAPI & { events?: ExtensionAPI["events"] }).events;
+	if (!events?.on || !events?.emit) {
+		return { askId, webAnswer: new Promise<AskAnswerPayload>(() => {}) };
+	}
 	const webAnswer = new Promise<AskAnswerPayload>((resolve) => {
-		const off = pi.events.on(CHANNEL_ANSWER, (data: unknown) => {
+		const off = events.on(CHANNEL_ANSWER, (data: unknown) => {
 			const d = data as AskAnswerPayload | undefined;
 			if (d?.askId === askId) {
 				off();
@@ -37,7 +44,7 @@ export function publishQuestion(pi: ExtensionAPI, questions: unknown): { askId: 
 			}
 		});
 	});
-	pi.events.emit(CHANNEL_QUESTION, { askId, questions });
+	events.emit(CHANNEL_QUESTION, { askId, questions });
 	return { askId, webAnswer };
 }
 

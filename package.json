@@ -1,14 +1,14 @@
 {
   "name": "pi-ask-tool-extension",
-  "version": "0.2.6",
-  "description": "Ask tool extension for pi with tabbed questioning and inline note editing",
+  "version": "0.2.6-efc.1",
+  "description": "Ask tool extension for pi with tabbed TUI questioning and an optional pi-studio web bridge",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/devkade/pi-ask-tool.git"
+    "url": "git+https://github.com/erfinfo/pi-ask-tool.git"
   },
-  "homepage": "https://github.com/devkade/pi-ask-tool#readme",
+  "homepage": "https://github.com/erfinfo/pi-ask-tool#readme",
   "bugs": {
-    "url": "https://github.com/devkade/pi-ask-tool/issues"
+    "url": "https://github.com/erfinfo/pi-ask-tool/issues"
   },
   "type": "module",
   "keywords": [

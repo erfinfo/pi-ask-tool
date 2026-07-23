@@ -28,20 +28,31 @@ This extension provides:
 - **Optional Markdown context** for longer explanations/structure diagrams
 - **Automatic `Other (type your own)` handling**
 
+## EFC web-aware fork
+
+This fork keeps the upstream TUI experience and adds an optional bridge for
+[pi-studio](https://github.com/erfinfo/pi-studio). Each `ask` request is
+published on Pi's shared event bus. The TUI and the web dialog race to answer;
+the first response wins. Without pi-studio, the extension behaves like the
+upstream package.
+
+Event protocol:
+
+- question: `pi-studio:ask-question` → `{ askId, questions }`
+- answer: `pi-studio:ask-answer` → `{ askId, selections }`
+
+Upstream project: [devkade/pi-ask-tool](https://github.com/devkade/pi-ask-tool).
+
 ## Install
 
-### From npm
-
 ```bash
-pi install npm:pi-ask-tool-extension
+pi install git:github.com/erfinfo/pi-ask-tool@main
 ```
 
-### From git
+For the web interface, also install pi-studio:
 
 ```bash
-pi install git:github.com/devkade/pi-ask-tool@main
-# or pin a tag
-pi install git:github.com/devkade/pi-ask-tool@v0.1.0
+pi install git:github.com/erfinfo/pi-studio@main
 ```
 
 ### Local development run
