@@ -19,6 +19,39 @@ function createAskTool(): AskTool {
 	return registered;
 }
 
+function createAskToolWithWebAnswer(selections: Array<{ selectedOptions: string[]; customInput?: string }>): AskTool {
+	let registered: AskTool | undefined;
+	let answerHandler: ((data: unknown) => void) | undefined;
+	const pi = {
+		registerTool(tool: AskTool) {
+			registered = tool;
+		},
+		events: {
+			on(channel: string, handler: (data: unknown) => void) {
+				if (channel === "pi-studio:ask-answer") answerHandler = handler;
+				return () => {
+					answerHandler = undefined;
+				};
+			},
+			emit(channel: string, data: any) {
+				if (channel === "pi-studio:ask-question") {
+					queueMicrotask(() => answerHandler?.({ askId: data.askId, selections }));
+				}
+			},
+		},
+	} as unknown as ExtensionAPI;
+
+	askExtension(pi);
+	if (!registered) throw new Error("ask tool was not registered");
+	return registered;
+}
+
+function uiThatNeverResolves(): ExtensionUIContext {
+	return {
+		custom: async () => new Promise(() => {}),
+	} as unknown as ExtensionUIContext;
+}
+
 function uiWithCustomQueue(queue: any[]): ExtensionUIContext {
 	return {
 		custom: async () => {
@@ -538,5 +571,60 @@ describe("ask extension tool", () => {
 		expect(q1Index).toBeGreaterThan(-1);
 		expect(q2Index).toBeGreaterThan(q1Index);
 		expect(q3Index).toBeGreaterThan(q2Index);
+	});
+
+	it("accepts a web answer for a single-select question", async () => {
+		const tool = createAskToolWithWebAnswer([{ selectedOptions: ["Session"] }]);
+		const result = await tool.execute(
+			"web-1",
+			{ questions: [{ id: "auth", question: "Which auth?", options: [{ label: "JWT" }, { label: "Session" }] }] },
+			undefined,
+			undefined,
+			{ hasUI: true, ui: uiThatNeverResolves() } as any,
+		);
+		expect(getTextContent(result)).toContain("auth: Session");
+	});
+
+	it("accepts a web answer for a single multi-select question", async () => {
+		const tool = createAskToolWithWebAnswer([{ selectedOptions: ["Logs", "Metrics"] }]);
+		const result = await tool.execute(
+			"web-2",
+			{
+				questions: [
+					{
+						id: "features",
+						question: "Which features?",
+						options: [{ label: "Logs" }, { label: "Metrics" }],
+						multi: true,
+					},
+				],
+			},
+			undefined,
+			undefined,
+			{ hasUI: true, ui: uiThatNeverResolves() } as any,
+		);
+		expect(getTextContent(result)).toContain("features: [Logs, Metrics]");
+	});
+
+	it("accepts web answers for multiple questions", async () => {
+		const tool = createAskToolWithWebAnswer([
+			{ selectedOptions: ["JWT"] },
+			{ selectedOptions: [], customInput: "Custom cache" },
+		]);
+		const result = await tool.execute(
+			"web-3",
+			{
+				questions: [
+					{ id: "auth", question: "Which auth?", options: [{ label: "JWT" }, { label: "Session" }] },
+					{ id: "cache", question: "Which cache?", options: [{ label: "Redis" }, { label: "None" }] },
+				],
+			},
+			undefined,
+			undefined,
+			{ hasUI: true, ui: uiThatNeverResolves() } as any,
+		);
+		const text = getTextContent(result);
+		expect(text).toContain("auth: JWT");
+		expect(text).toContain('cache: "Custom cache"');
 	});
 });
