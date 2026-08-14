@@ -32,14 +32,15 @@ This extension provides:
 
 This fork keeps the upstream TUI experience and adds an optional bridge for
 [pi-studio](https://github.com/erfinfo/pi-studio). Each `ask` request is
-published on Pi's shared event bus. The TUI and the web dialog race to answer;
-the first response wins. Without pi-studio, the extension behaves like the
-upstream package.
+published on Pi's shared event bus. Pi Studio acknowledges the request only
+when a browser client is connected; the HTML form then owns the interaction.
+Without that acknowledgement, the extension falls back to the upstream TUI.
 
 Event protocol:
 
 - question: `pi-studio:ask-question` → `{ askId, questions }`
-- answer: `pi-studio:ask-answer` → `{ askId, selections }`
+- presentation acknowledgement: `pi-studio:ask-presented` → `{ askId }`
+- answer: `pi-studio:ask-answer` → `{ askId, selections, cancelled? }`
 
 Upstream project: [devkade/pi-ask-tool](https://github.com/devkade/pi-ask-tool).
 

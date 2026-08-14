@@ -22,6 +22,7 @@ function createAskTool(): AskTool {
 function createAskToolWithWebAnswer(selections: Array<{ selectedOptions: string[]; customInput?: string }>): AskTool {
 	let registered: AskTool | undefined;
 	let answerHandler: ((data: unknown) => void) | undefined;
+	let presentedHandler: ((data: unknown) => void) | undefined;
 	const pi = {
 		registerTool(tool: AskTool) {
 			registered = tool;
@@ -29,13 +30,18 @@ function createAskToolWithWebAnswer(selections: Array<{ selectedOptions: string[
 		events: {
 			on(channel: string, handler: (data: unknown) => void) {
 				if (channel === "pi-studio:ask-answer") answerHandler = handler;
+				if (channel === "pi-studio:ask-presented") presentedHandler = handler;
 				return () => {
-					answerHandler = undefined;
+					if (channel === "pi-studio:ask-answer") answerHandler = undefined;
+					if (channel === "pi-studio:ask-presented") presentedHandler = undefined;
 				};
 			},
 			emit(channel: string, data: any) {
 				if (channel === "pi-studio:ask-question") {
-					queueMicrotask(() => answerHandler?.({ askId: data.askId, selections }));
+					queueMicrotask(() => {
+						presentedHandler?.({ askId: data.askId });
+						answerHandler?.({ askId: data.askId, selections });
+					});
 				}
 			},
 		},

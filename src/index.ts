@@ -3,7 +3,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import { OTHER_OPTION, type AskQuestion } from "./ask-logic";
 import { askSingleQuestionWithInlineNote } from "./ask-inline-ui";
 import { askQuestionsWithTabs } from "./ask-tabs-ui";
-import { publishQuestion, raceTuiWithWeb } from "./ask-web-bridge";
+import { requestWebAnswer } from "./ask-web-bridge";
 
 const OptionItemSchema = Type.Object({
 	label: Type.String({ description: "Display label" }),
@@ -194,7 +194,7 @@ export default function askExtension(pi: ExtensionAPI) {
 		description: ASK_TOOL_DESCRIPTION,
 		parameters: AskParamsSchema,
 
-		async execute(_toolCallId, params: AskParams, _signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params: AskParams, signal, _onUpdate, ctx) {
 			if (!ctx.hasUI) {
 				return {
 					content: [{ type: "text", text: "Error: ask tool requires interactive mode" }],
@@ -209,23 +209,34 @@ export default function askExtension(pi: ExtensionAPI) {
 				};
 			}
 
-			// Publier la question sur le bus partagé : un client web (pi-studio)
-			// peut répondre à la place du TUI (premier arrivé gagne).
-			const { webAnswer } = publishQuestion(pi, params.questions);
+			// Pi Studio accuse réception seulement si un navigateur est connecté.
+			// Sans accusé, conserver le dialogue TUI existant comme fallback.
+			const web = await requestWebAnswer(pi, params.questions, signal);
+			if (web.presented) {
+				const answer = await web.answer;
+				const results = params.questions.map((q, index) => {
+					const selection = answer.cancelled ? undefined : answer.selections[index];
+					return {
+						id: q.id,
+						question: q.question,
+						...(q.description && q.description.trim().length > 0 ? { description: q.description } : {}),
+						options: q.options.map((option) => option.label),
+						multi: q.multi ?? false,
+						selectedOptions: selection?.selectedOptions ?? [],
+						customInput: selection?.customInput,
+					};
+				});
+				return {
+					content: [{ type: "text", text: buildAskSessionContent(results) }],
+					details: { results } satisfies AskToolDetails,
+				};
+			}
 
 			if (params.questions.length === 1) {
 				const [q] = params.questions;
 				const selection = q.multi
-					? await raceTuiWithWeb(
-							askQuestionsWithTabs(ctx.ui, [q as AskQuestion]),
-							webAnswer,
-							(a) => ({ cancelled: false, selections: a.selections }),
-						).then((r) => r.selections[0] ?? { selectedOptions: [] })
-					: await raceTuiWithWeb(
-							askSingleQuestionWithInlineNote(ctx.ui, q as AskQuestion),
-							webAnswer,
-							(a) => a.selections[0] ?? { selectedOptions: [] },
-						);
+					? (await askQuestionsWithTabs(ctx.ui, [q as AskQuestion])).selections[0] ?? { selectedOptions: [] }
+					: await askSingleQuestionWithInlineNote(ctx.ui, q as AskQuestion);
 				const optionLabels = q.options.map((option) => option.label);
 
 				const result: QuestionResult = {
@@ -256,11 +267,7 @@ export default function askExtension(pi: ExtensionAPI) {
 			}
 
 			const results: QuestionResult[] = [];
-			const tabResult = await raceTuiWithWeb(
-				askQuestionsWithTabs(ctx.ui, params.questions as AskQuestion[]),
-				webAnswer,
-				(a) => ({ cancelled: false, selections: a.selections }),
-			);
+			const tabResult = await askQuestionsWithTabs(ctx.ui, params.questions as AskQuestion[]);
 			for (let i = 0; i < params.questions.length; i++) {
 				const q = params.questions[i];
 				const selection = tabResult.selections[i] ?? { selectedOptions: [] };

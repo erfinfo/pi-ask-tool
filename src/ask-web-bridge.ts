@@ -5,9 +5,8 @@
  *   - ask → "pi-studio:ask-question" { askId, questions }
  *   - web → "pi-studio:ask-answer"   { askId, selections: AskSelection[] }
  *
- * Le dialog TUI et la réponse web sont en compétition (race) : le premier qui
- * répond gagne. Si le web gagne, le dialog TUI reste affiché — l'utilisateur
- * peut simplement l'ignorer (Échap).
+ * Pi Studio accuse réception avec "pi-studio:ask-presented". Dans ce cas,
+ * seul le formulaire Web est affiché; sinon le TUI prend le relais rapidement.
  */
 
 import { randomUUID } from "node:crypto";
@@ -21,38 +20,62 @@ export interface AskSelection {
 export interface AskAnswerPayload {
 	askId: string;
 	selections: AskSelection[];
+	cancelled?: boolean;
+}
+
+export interface WebAskRequest {
+	presented: boolean;
+	answer: Promise<AskAnswerPayload>;
 }
 
 const CHANNEL_QUESTION = "pi-studio:ask-question";
+const CHANNEL_PRESENTED = "pi-studio:ask-presented";
 const CHANNEL_ANSWER = "pi-studio:ask-answer";
+const PRESENTATION_TIMEOUT_MS = 750;
+const ANSWER_TIMEOUT_MS = 2 * 60_000;
 
-export function publishQuestion(pi: ExtensionAPI, questions: unknown): { askId: string; webAnswer: Promise<AskAnswerPayload> } {
+export async function requestWebAnswer(
+	pi: ExtensionAPI,
+	questions: unknown,
+	signal?: AbortSignal,
+	presentationTimeoutMs = PRESENTATION_TIMEOUT_MS,
+): Promise<WebAskRequest> {
 	const askId = randomUUID();
-	// Compatibilité avec les anciens hôtes pi et les mocks de tests upstream :
-	// si le bus n'existe pas, la promesse web ne gagne jamais et le TUI garde
-	// exactement son comportement original.
 	const events = (pi as ExtensionAPI & { events?: ExtensionAPI["events"] }).events;
 	if (!events?.on || !events?.emit) {
-		return { askId, webAnswer: new Promise<AskAnswerPayload>(() => {}) };
+		return { presented: false, answer: new Promise<AskAnswerPayload>(() => {}) };
 	}
-	const webAnswer = new Promise<AskAnswerPayload>((resolve) => {
-		const off = events.on(CHANNEL_ANSWER, (data: unknown) => {
-			const d = data as AskAnswerPayload | undefined;
-			if (d?.askId === askId) {
-				off();
-				resolve(d);
-			}
-		});
-	});
-	events.emit(CHANNEL_QUESTION, { askId, questions });
-	return { askId, webAnswer };
-}
 
-/** Race entre le dialog TUI et la réponse web ; mappe la réponse web vers la forme TUI. */
-export async function raceTuiWithWeb<T>(
-	tuiPromise: Promise<T>,
-	webAnswer: Promise<AskAnswerPayload>,
-	fromWeb: (answer: AskAnswerPayload) => T,
-): Promise<T> {
-	return Promise.race([tuiPromise, webAnswer.then(fromWeb)]);
+	let resolveAnswer!: (answer: AskAnswerPayload) => void;
+	const answer = new Promise<AskAnswerPayload>((resolve) => {
+		resolveAnswer = resolve;
+	});
+	let presented = false;
+	let answerTimer: ReturnType<typeof setTimeout> | undefined;
+	const cleanup = () => {
+		offPresented();
+		offAnswer();
+		signal?.removeEventListener("abort", onAbort);
+		if (answerTimer) clearTimeout(answerTimer);
+	};
+	const finish = (payload: AskAnswerPayload) => {
+		cleanup();
+		resolveAnswer(payload);
+	};
+	const onAbort = () => finish({ askId, selections: [], cancelled: true });
+	const offPresented = events.on(CHANNEL_PRESENTED, (data: unknown) => {
+		if ((data as { askId?: string } | null)?.askId !== askId || presented) return;
+		presented = true;
+		answerTimer = setTimeout(onAbort, ANSWER_TIMEOUT_MS);
+	});
+	const offAnswer = events.on(CHANNEL_ANSWER, (data: unknown) => {
+		const payload = data as AskAnswerPayload | undefined;
+		if (payload?.askId === askId) finish(payload);
+	});
+	signal?.addEventListener("abort", onAbort, { once: true });
+	events.emit(CHANNEL_QUESTION, { askId, questions });
+
+	await new Promise((resolve) => setTimeout(resolve, presentationTimeoutMs));
+	if (!presented) cleanup();
+	return { presented, answer };
 }
