@@ -232,6 +232,70 @@ export default function askExtension(pi: ExtensionAPI) {
 				};
 			}
 
+			// Mode RPC (ex: pont pi-telegram) : ui.custom() retourne undefined,
+			// mais select/input passent par le protocole UI RPC → menus inline Telegram.
+			// (ctx.mode existe au runtime mais pas dans les typings de cette version)
+			if ((ctx as unknown as { mode?: string }).mode === "rpc") {
+				const DONE_OPTION = "✅ Terminer la sélection";
+				const results: QuestionResult[] = [];
+
+				for (const q of params.questions as AskQuestion[]) {
+					const optionLabels = q.options.map((option) => option.label);
+					const selected: string[] = [];
+					let customInput: string | undefined;
+
+					if (q.multi) {
+						// Bascule ☐/☑ jusqu'à « Terminer » (ou annulation)
+						for (;;) {
+							const choices = [
+								...optionLabels.map((l) => `${selected.includes(l) ? "☑" : "☐"} ${l}`),
+								OTHER_OPTION,
+								DONE_OPTION,
+							];
+							const pick = await ctx.ui.select(
+								`${q.question} (multi — ${selected.length} choisi${selected.length > 1 ? "s" : ""})`,
+								choices,
+							);
+							if (pick === undefined || pick === DONE_OPTION) break;
+							if (pick === OTHER_OPTION) {
+								const v = await ctx.ui.input(q.question, "Ta réponse libre…");
+								if (v?.trim()) customInput = v.trim();
+								continue;
+							}
+							const label = pick.replace(/^☐ |^☑ /, "");
+							const at = selected.indexOf(label);
+							if (at >= 0) selected.splice(at, 1);
+							else selected.push(label);
+						}
+					} else {
+						const pick = await ctx.ui.select(q.question, [...optionLabels, OTHER_OPTION]);
+						if (pick !== undefined) {
+							if (pick === OTHER_OPTION) {
+								const v = await ctx.ui.input(q.question, "Ta réponse libre…");
+								if (v?.trim()) customInput = v.trim();
+							} else {
+								selected.push(pick);
+							}
+						}
+					}
+
+					results.push({
+						id: q.id,
+						question: q.question,
+						...(q.description && q.description.trim().length > 0 ? { description: q.description } : {}),
+						options: optionLabels,
+						multi: q.multi ?? false,
+						selectedOptions: selected,
+						customInput,
+					});
+				}
+
+				return {
+					content: [{ type: "text", text: buildAskSessionContent(results) }],
+					details: { results } satisfies AskToolDetails,
+				};
+			}
+
 			if (params.questions.length === 1) {
 				const [q] = params.questions;
 				const selection = q.multi
